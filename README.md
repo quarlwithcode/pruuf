@@ -13,7 +13,44 @@ AI agent portfolio/outcome tracker — log proof of what AI has accomplished.
 
 Over time, this builds a database showing the outcomes an AI agent has created.
 
-## Tools
+## Quick Start
+
+```bash
+npm install @cubicrew/pruuf
+pruuf init           # creates .pruuf/ directory
+pruuf serve          # start REST API + dashboard on :3457
+```
+
+Or use as an MCP server:
+
+```bash
+pruuf mcp            # start MCP server (stdio)
+```
+
+## CLI Commands
+
+| Command | Description |
+|---------|-------------|
+| `pruuf init` | Initialize a `.pruuf/` data directory |
+| `pruuf mcp` | Start MCP server (stdio) |
+| `pruuf serve [-p PORT]` | Start REST API server + dashboard |
+| `pruuf log <title>` | Log an outcome with full details |
+| `pruuf quick <title>` | Quick log with just a title |
+| `pruuf list` | List outcomes with filters |
+| `pruuf get <id>` | Get outcome by ID |
+| `pruuf update <id>` | Update an outcome |
+| `pruuf delete <id>` | Delete an outcome |
+| `pruuf summary` | Show portfolio stats |
+| `pruuf report` | Generate portfolio report (HTML/Markdown) |
+| `pruuf categories` | List outcome categories |
+| `pruuf evidence <id>` | Add evidence to an outcome |
+| `pruuf link <outcomeId> <clawckId>` | Link outcome to clawck time entry |
+| `pruuf portfolio export` | Export portfolio as static HTML |
+| `pruuf sync` | Trigger sync from remote sources |
+
+Global options: `--json`, `-d, --dir <path>`
+
+## MCP Tools
 
 | Tool | Description |
 |------|-------------|
@@ -29,6 +66,23 @@ Over time, this builds a database showing the outcomes an AI agent has created.
 | `delete_outcome` | Remove outcome |
 | `list_categories` | List outcome categories |
 | `generate_report` | Generate portfolio report (HTML/Markdown) |
+| `link_clawck_entry` | Link an outcome to a clawck time entry |
+
+## REST API
+
+When running `pruuf serve`, endpoints are available at `http://localhost:3457/api`:
+
+- `GET /api/health` — Health check
+- `GET /api/stats` — Portfolio statistics
+- `POST /api/outcomes` — Create outcome
+- `GET /api/outcomes` — List outcomes (query params: category, project, client, tag, from, to, limit)
+- `GET /api/outcomes/:id` — Get outcome
+- `PATCH /api/outcomes/:id` — Update outcome
+- `DELETE /api/outcomes/:id` — Delete outcome
+- `POST /api/outcomes/:id/evidence` — Add evidence
+- `GET /api/agents` — List agents
+- `GET /api/portfolio/:agentId` — Get portfolio
+- `POST /api/reports/generate` — Generate report
 
 ## Categories
 
@@ -42,34 +96,10 @@ Over time, this builds a database showing the outcomes an AI agent has created.
 - `optimization` — Improved performance
 - `other` — Uncategorized
 
-## Triggers
-
-- `celebration` — User celebrated (🎉, "great job!")
-- `explicit-request` — User asked to log it
-- `milestone` — Hit a project milestone
-- `completion` — Task/project completed
-- `feedback` — Positive feedback received
-- `auto-detect` — AI detected significant outcome
-
-## Evidence Types
-
-- `screenshot` — Image proof
-- `link` — URL to result
-- `file` — File path
-- `quote` — Text quote
-- `metric` — Numeric measurement
-
 ## Environment Variables
 
-- `PRUUF_DATA_DIR` — Where to store portfolio (default: `./data`)
+- `PRUUF_DIR` — Where to store portfolio data (default: `.pruuf`)
 - `PRUUF_AGENT_ID` — Agent identifier (default: `default-agent`)
-
-## Usage
-
-```bash
-npm install && npm run build
-PRUUF_AGENT_ID=my-agent node dist/index.js
-```
 
 ## License
 

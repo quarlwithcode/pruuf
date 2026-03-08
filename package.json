@@ -1,31 +1,62 @@
 {
   "name": "@cubicrew/pruuf",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "AI agent portfolio/outcome tracker — log proof of what AI has accomplished",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "bin": {
-    "pruuf": "./dist/cli.js"
+    "pruuf": "dist/cli/index.js"
   },
   "scripts": {
     "build": "tsc",
+    "postbuild": "chmod +x dist/cli/index.js",
     "dev": "tsc --watch",
     "start": "node dist/index.js",
+    "start:mcp": "node dist/server/mcp.js",
+    "start:api": "node dist/cli/index.js serve",
     "test": "vitest"
   },
-  "keywords": ["mcp", "portfolio", "outcomes", "proof", "ai-agent", "tracking"],
+  "keywords": [
+    "mcp",
+    "portfolio",
+    "outcomes",
+    "proof",
+    "ai-agent",
+    "tracking"
+  ],
   "author": "CubiCrew",
   "license": "MIT",
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.0.0",
+    "better-sqlite3": "^12.6.2",
+    "commander": "^14.0.3",
+    "cors": "^2.8.6",
+    "express": "^5.2.1",
+    "uuid": "^13.0.0",
     "zod": "^3.22.0"
   },
   "devDependencies": {
+    "@types/better-sqlite3": "^7.6.13",
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.6",
     "@types/node": "^20.0.0",
+    "@types/supertest": "^7.2.0",
+    "@types/uuid": "^10.0.0",
+    "supertest": "^7.2.2",
     "typescript": "^5.3.0",
     "vitest": "^1.0.0"
   },
+  "files": [
+    "dist",
+    "README.md",
+    "SKILL.md"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cubicrew/pruuf.git"
+  },
+  "homepage": "https://github.com/cubicrew/pruuf#readme",
   "engines": {
     "node": ">=18.0.0"
   }
