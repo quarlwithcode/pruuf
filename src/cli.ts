@@ -82,6 +82,11 @@ async function main() {
     process.exit(0);
   }
 
+  if (args[0] === '--version' || args[0] === '-v') {
+    console.log('pruuf 0.1.0');
+    process.exit(0);
+  }
+
   const command = args[0];
 
   // Parse options
