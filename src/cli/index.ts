@@ -475,4 +475,159 @@ program
     pruuf.close();
   });
 
+// ─── Hook (called by AI agent hooks) ──────────────────────
+
+const hookCmd = program
+  .command('hook')
+  .description('Hook handlers (called by AI agent lifecycle hooks)');
+
+hookCmd
+  .command('prompt')
+  .description('Handle user prompt submit event')
+  .option('-v, --verbose', 'Verbose output to stderr')
+  .action(async (cmdOpts, cmd) => {
+    try {
+      const opts = cmd.parent!.parent!.optsWithGlobals();
+      const dataDir = resolveDataDir(opts);
+      const { readStdin } = await import('../hooks/stdin.js');
+      const { normalizeHookContext } = await import('../hooks/adapters.js');
+      const { handleHookPrompt } = await import('../hooks/handler.js');
+
+      const input = await readStdin();
+      if (!input.trim()) { process.exit(0); return; }
+
+      const raw = JSON.parse(input);
+      const context = normalizeHookContext(raw, 'prompt');
+      const pruuf = createPruuf(opts);
+      handleHookPrompt(pruuf, context, { dataDir, verbose: cmdOpts.verbose });
+      pruuf.close();
+    } catch (err) {
+      if (cmdOpts.verbose) process.stderr.write(`[pruuf-hook] prompt error: ${err}\n`);
+    }
+    process.exit(0);
+  });
+
+hookCmd
+  .command('post-tool')
+  .description('Handle post-tool-use event')
+  .option('-v, --verbose', 'Verbose output to stderr')
+  .option('--live', 'Create/update outcome in real-time')
+  .action(async (cmdOpts, cmd) => {
+    try {
+      const opts = cmd.parent!.parent!.optsWithGlobals();
+      const dataDir = resolveDataDir(opts);
+      const { readStdin } = await import('../hooks/stdin.js');
+      const { normalizeHookContext } = await import('../hooks/adapters.js');
+      const { handleHookPostTool } = await import('../hooks/handler.js');
+
+      const input = await readStdin();
+      if (!input.trim()) { process.exit(0); return; }
+
+      const raw = JSON.parse(input);
+      const context = normalizeHookContext(raw, 'post-tool');
+      const pruuf = createPruuf(opts);
+      handleHookPostTool(pruuf, context, { dataDir, verbose: cmdOpts.verbose, live: cmdOpts.live });
+      pruuf.close();
+    } catch (err) {
+      if (cmdOpts.verbose) process.stderr.write(`[pruuf-hook] post-tool error: ${err}\n`);
+    }
+    process.exit(0);
+  });
+
+hookCmd
+  .command('stop')
+  .description('Handle agent session stop event')
+  .option('-v, --verbose', 'Verbose output to stderr')
+  .action(async (cmdOpts, cmd) => {
+    try {
+      const opts = cmd.parent!.parent!.optsWithGlobals();
+      const dataDir = resolveDataDir(opts);
+      const { readStdin } = await import('../hooks/stdin.js');
+      const { normalizeHookContext } = await import('../hooks/adapters.js');
+      const { handleHookStop } = await import('../hooks/handler.js');
+
+      const input = await readStdin();
+      if (!input.trim()) { process.exit(0); return; }
+
+      const raw = JSON.parse(input);
+      const context = normalizeHookContext(raw, 'stop');
+      const pruuf = createPruuf(opts);
+      handleHookStop(pruuf, context, { dataDir, verbose: cmdOpts.verbose });
+      pruuf.close();
+    } catch (err) {
+      if (cmdOpts.verbose) process.stderr.write(`[pruuf-hook] stop error: ${err}\n`);
+    }
+    process.exit(0);
+  });
+
+// ─── Hooks (management commands) ──────────────────────────
+
+const hooksCmd = program
+  .command('hooks')
+  .description('Hook management commands');
+
+hooksCmd
+  .command('install <platform>')
+  .description('Print hook config snippet for a platform')
+  .action(async (platform, _, cmd) => {
+    const { getInstallConfig, getSupportedPlatforms } = await import('../hooks/install.js');
+
+    const config = getInstallConfig(platform);
+    if (!config) {
+      const supported = getSupportedPlatforms().map(p => p.name).join(', ');
+      console.error(`Unknown platform: ${platform}`);
+      console.error(`Supported platforms: ${supported}`);
+      process.exit(1);
+      return;
+    }
+
+    console.log(`\n  ${config.displayName} Hook Configuration`);
+    console.log(`  Config path: ${config.configPath}\n`);
+    console.log(`  ${config.instructions}\n`);
+
+    if (typeof config.snippet === 'string') {
+      console.log(config.snippet);
+    } else {
+      console.log(JSON.stringify(config.snippet, null, 2));
+    }
+    console.log();
+  });
+
+hooksCmd
+  .command('status')
+  .description('Show active sessions and recent hook-created outcomes')
+  .action(async (_, cmd) => {
+    const opts = cmd.parent!.parent!.optsWithGlobals();
+    const dataDir = resolveDataDir(opts);
+    const { listActiveSessions } = await import('../hooks/session.js');
+
+    const sessions = listActiveSessions(dataDir);
+    if (sessions.length === 0) {
+      console.log('No active hook sessions');
+    } else {
+      console.log(`Active sessions (${sessions.length}):\n`);
+      for (const s of sessions) {
+        const evCount = s.events.length;
+        const high = s.events.filter(e => e.signal === 'high').length;
+        console.log(`  [${s.session_id.slice(0, 12)}] ${s.platform} | ${evCount} events (${high} high) | started ${s.started_at}`);
+        if (s.prompt) console.log(`    Prompt: ${s.prompt.slice(0, 80)}`);
+      }
+    }
+
+    // Show recent auto-detect outcomes
+    const pruuf = createPruuf(opts);
+    const result = pruuf.queryOutcomes({ limit: 5 });
+    if (result.success && result.data) {
+      const hookOutcomes = result.data.filter(o => o.trigger === 'auto-detect');
+      if (hookOutcomes.length > 0) {
+        console.log(`\nRecent hook-created outcomes:\n`);
+        for (const o of hookOutcomes) {
+          const date = o.created_at.split('T')[0];
+          console.log(`  [${o.id.slice(0, 8)}] ${date} | ${o.category.padEnd(15)} | ${o.title}`);
+        }
+      }
+    }
+    pruuf.close();
+  });
+
 program.parse();

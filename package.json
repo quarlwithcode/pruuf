@@ -1,6 +1,6 @@
 {
   "name": "@cubicrew/pruuf",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "AI agent portfolio/outcome tracker — log proof of what AI has accomplished",
   "type": "module",
   "main": "dist/index.js",
