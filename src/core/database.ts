@@ -121,6 +121,8 @@ export class PruufDB {
     )`);
   }
 
+  get path(): string { return this.dbPath; }
+
   // ─── Outcomes CRUD ──────────────────────────────────────
 
   insertOutcome(outcome: Outcome): Outcome {
@@ -289,6 +291,26 @@ export class PruufDB {
   deleteEvidence(id: string): boolean {
     const result = this.db.prepare('DELETE FROM evidence WHERE id = ?').run(id);
     return result.changes > 0;
+  }
+
+  bulkUpsertEvidence(evidence: EvidenceRow[]): number {
+    const stmt = this.db.prepare(
+      `INSERT OR REPLACE INTO evidence (id, outcome_id, type, value, caption, file_hash, created_at) VALUES (?,?,?,?,?,?,?)`
+    );
+    const runMany = this.db.transaction((items: EvidenceRow[]) => {
+      for (const e of items) {
+        stmt.run(e.id, e.outcome_id, e.type, e.value, e.caption, e.file_hash, e.created_at);
+      }
+    });
+    runMany(evidence);
+    return evidence.length;
+  }
+
+  getAllEvidence(outcomeIds: string[]): EvidenceRow[] {
+    if (outcomeIds.length === 0) return [];
+    const placeholders = outcomeIds.map(() => '?').join(',');
+    const rows = this.db.prepare(`SELECT * FROM evidence WHERE outcome_id IN (${placeholders}) ORDER BY created_at`).all(...outcomeIds) as any[];
+    return rows.map(row => this.rowToEvidence(row));
   }
 
   private rowToEvidence(row: any): EvidenceRow {

@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import path from 'path';
+import os from 'os';
 
 // ─── Outcome Category ──────────────────────────────────────
 
@@ -132,6 +134,47 @@ export interface StoredReport {
   created_at: string;
 }
 
+// ─── Global Hub Types ──────────────────────────────────
+
+export interface GlobalProject {
+  path: string;
+  name: string;
+  added_at: string;
+  last_synced_at: string | null;
+}
+
+export interface Collection {
+  id: string;
+  name: string;
+  description: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CollectionItem {
+  id: string;
+  collection_id: string;
+  outcome_id: string;
+  source_path: string;
+  added_at: string;
+}
+
+export interface MergeResult {
+  outcomes_merged: number;
+  evidence_merged: number;
+  skipped: number;
+  source_path: string;
+}
+
+export type GlobalSyncMode = 'dual-write' | 'manual' | 'on-stop';
+
+export interface GlobalConfig {
+  enabled: boolean;
+  auto_register: boolean;
+  global_dir: string;
+  sync_mode: GlobalSyncMode;
+}
+
 // ─── Configuration ─────────────────────────────────────────
 
 export interface RemoteSource {
@@ -165,6 +208,7 @@ export interface PruufConfig {
   sync_interval: number;
   webhooks: WebhookConfig[];
   portfolio: PortfolioConfig;
+  global: GlobalConfig;
 }
 
 export const DEFAULT_CONFIG: PruufConfig = {
@@ -182,10 +226,16 @@ export const DEFAULT_CONFIG: PruufConfig = {
     site_title: 'AI Agent Portfolio',
     public_categories: ['deliverable', 'automation', 'creative', 'integration'],
   },
+  global: {
+    enabled: true,
+    auto_register: true,
+    global_dir: path.join(os.homedir(), '.pruuf'),
+    sync_mode: 'dual-write',
+  },
 };
 
 export const SPEC_VERSION = '0.1.0';
-export const APP_VERSION = '0.2.0';
+export const APP_VERSION = '0.2.1';
 
 // ─── Legacy Compat Types (for MCP/API responses) ──────────
 

@@ -7,8 +7,11 @@ import { Command } from 'commander';
 import path from 'path';
 import fs from 'fs';
 import { writeFile } from 'fs/promises';
+import Database from 'better-sqlite3';
 import { Pruuf } from '../core/pruuf.js';
-import { PruufConfig, DEFAULT_CONFIG, APP_VERSION, OUTCOME_CATEGORIES } from '../core/types.js';
+import { GlobalDB } from '../core/global-db.js';
+import { mergeDatabase } from '../core/merge.js';
+import { PruufConfig, DEFAULT_CONFIG, APP_VERSION, OUTCOME_CATEGORIES, Outcome, OutcomeWithEvidence } from '../core/types.js';
 import { generateHTMLReport } from '../reports/html.js';
 import { generateMarkdownReport } from '../reports/markdown.js';
 
@@ -628,6 +631,532 @@ hooksCmd
       }
     }
     pruuf.close();
+  });
+
+// ─── Merge ───────────────────────────────────────────────
+
+program
+  .command('merge <source>')
+  .description('Merge outcomes from another .pruuf/ database')
+  .option('--dry-run', 'Show what would be merged without writing')
+  .option('--since <date>', 'Only merge outcomes updated after this date (ISO format)')
+  .action((source, cmdOpts, cmd) => {
+    const opts = cmd.optsWithGlobals();
+    const pruuf = createPruuf(opts);
+    const sourcePath = path.resolve(source);
+
+    try {
+      const result = mergeDatabase(sourcePath, pruuf.database, {
+        dryRun: cmdOpts.dryRun,
+        since: cmdOpts.since,
+      });
+
+      if (result.outcomes_merged === 0) {
+        console.log('Nothing to merge');
+      } else {
+        const prefix = cmdOpts.dryRun ? '[dry-run] Would merge' : 'Merged';
+        console.log(`${prefix}: ${result.outcomes_merged} outcomes, ${result.evidence_merged} evidence from ${result.source_path}`);
+      }
+    } catch (err) {
+      console.error('Error:', err instanceof Error ? err.message : err);
+      process.exit(1);
+    }
+    pruuf.close();
+  });
+
+// ─── Global ──────────────────────────────────────────────
+
+const globalCmd = program
+  .command('global')
+  .description('Global hub commands (cross-project)');
+
+globalCmd
+  .command('add <path>')
+  .description('Register a project in the global hub')
+  .option('-n, --name <name>', 'Display name for the project')
+  .action((projPath, cmdOpts, cmd) => {
+    const absPath = path.resolve(projPath);
+    if (!fs.existsSync(path.join(absPath, 'pruuf.db')) && !fs.existsSync(absPath)) {
+      console.error(`Error: No .pruuf/ found at ${absPath}`);
+      process.exit(1);
+    }
+    const globalDB = new GlobalDB();
+    globalDB.addProject(absPath, cmdOpts.name);
+    console.log(`Registered: ${absPath}`);
+    globalDB.close();
+  });
+
+globalCmd
+  .command('remove <path>')
+  .description('Unregister a project from the global hub')
+  .action((projPath) => {
+    const absPath = path.resolve(projPath);
+    const globalDB = new GlobalDB();
+    if (globalDB.removeProject(absPath)) {
+      console.log(`Removed: ${absPath}`);
+    } else {
+      console.log('Project not found in global hub');
+    }
+    globalDB.close();
+  });
+
+globalCmd
+  .command('projects')
+  .description('List registered projects')
+  .action((_, cmd) => {
+    const opts = cmd.parent!.parent!.optsWithGlobals();
+    const globalDB = new GlobalDB();
+    const projects = globalDB.listProjects();
+
+    if (opts.json) {
+      console.log(JSON.stringify(projects, null, 2));
+    } else if (projects.length === 0) {
+      console.log('No projects registered');
+    } else {
+      for (const p of projects) {
+        const synced = p.last_synced_at || 'never';
+        console.log(`  ${p.name.padEnd(20)} ${p.path}`);
+        console.log(`${''.padEnd(22)}last synced: ${synced}`);
+      }
+    }
+    globalDB.close();
+  });
+
+globalCmd
+  .command('update')
+  .description('Sync all registered projects into the global hub')
+  .action((_, cmd) => {
+    const globalDB = new GlobalDB();
+    const projects = globalDB.listProjects();
+
+    if (projects.length === 0) {
+      console.log('No projects registered. Use `pruuf global add <path>` first.');
+      globalDB.close();
+      return;
+    }
+
+    let totalOutcomes = 0;
+    let totalEvidence = 0;
+
+    for (const project of projects) {
+      try {
+        const result = mergeDatabase(project.path, globalDB.db, {
+          source: project.path,
+          since: project.last_synced_at || undefined,
+        });
+        globalDB.updateProjectSyncTime(project.path);
+        totalOutcomes += result.outcomes_merged;
+        totalEvidence += result.evidence_merged;
+        console.log(`  [OK] ${project.name}: ${result.outcomes_merged} outcomes`);
+      } catch (err) {
+        console.log(`  [ERR] ${project.name}: ${err instanceof Error ? err.message : err}`);
+      }
+    }
+
+    console.log(`\nSynced: ${totalOutcomes} outcomes, ${totalEvidence} evidence`);
+    globalDB.close();
+  });
+
+globalCmd
+  .command('list')
+  .description('List outcomes across all projects')
+  .option('-c, --category <category>', 'Filter by category')
+  .option('-p, --project <name>', 'Filter by project')
+  .option('-l, --limit <number>', 'Number of results', '20')
+  .action((cmdOpts, cmd) => {
+    const opts = cmd.parent!.parent!.optsWithGlobals();
+    const globalDB = new GlobalDB();
+    const outcomes = globalDB.db.queryOutcomes({
+      category: cmdOpts.category,
+      project: cmdOpts.project,
+      limit: parseInt(cmdOpts.limit),
+    });
+
+    if (opts.json) {
+      console.log(JSON.stringify(outcomes, null, 2));
+    } else if (outcomes.length === 0) {
+      console.log('No outcomes in global hub');
+    } else {
+      for (const o of outcomes) {
+        const date = o.created_at.split('T')[0];
+        console.log(`[${o.id.slice(0, 8)}] ${date} | ${o.category.padEnd(15)} | ${o.title}`);
+      }
+      console.log(`\n${outcomes.length} outcomes`);
+    }
+    globalDB.close();
+  });
+
+globalCmd
+  .command('summary')
+  .description('Show global hub stats')
+  .action((_, cmd) => {
+    const opts = cmd.parent!.parent!.optsWithGlobals();
+    const globalDB = new GlobalDB();
+    const stats = globalDB.db.getStats();
+
+    if (opts.json) {
+      console.log(JSON.stringify(stats, null, 2));
+    } else {
+      console.log('=== Global Hub Summary ===\n');
+      console.log(`Total Outcomes: ${stats.totalOutcomes}`);
+      if (Object.keys(stats.byCategory).length > 0) {
+        console.log('\nBy Category:');
+        Object.entries(stats.byCategory).forEach(([cat, count]) => {
+          console.log(`  ${cat}: ${count}`);
+        });
+      }
+      if (Object.keys(stats.byProject).length > 0) {
+        console.log('\nBy Project:');
+        Object.entries(stats.byProject).forEach(([proj, count]) => {
+          console.log(`  ${proj}: ${count}`);
+        });
+      }
+    }
+    globalDB.close();
+  });
+
+globalCmd
+  .command('report')
+  .description('Generate report from global hub')
+  .option('-f, --format <format>', 'Report format (html, markdown)', 'markdown')
+  .option('-o, --output <file>', 'Output file path')
+  .action(async (cmdOpts) => {
+    const globalDB = new GlobalDB();
+    const outcomes = globalDB.db.queryOutcomes({ limit: 100 });
+    const stats = globalDB.db.getStats();
+    const withEvidence: OutcomeWithEvidence[] = outcomes.map(o => ({
+      ...o,
+      evidence: globalDB.db.getEvidenceByOutcome(o.id),
+    }));
+
+    let content: string;
+    if (cmdOpts.format === 'html') {
+      content = generateHTMLReport(stats, withEvidence);
+    } else {
+      content = generateMarkdownReport(stats, withEvidence);
+    }
+
+    if (cmdOpts.output) {
+      await writeFile(cmdOpts.output, content);
+      console.log(`Generated: ${cmdOpts.output}`);
+    } else {
+      console.log(content);
+    }
+    globalDB.close();
+  });
+
+globalCmd
+  .command('config')
+  .description('Show or set global config for this project')
+  .argument('[action]', '"set" to update a setting')
+  .argument('[key]', 'Setting key (enabled, auto_register, global_dir, sync_mode)')
+  .argument('[value]', 'Setting value')
+  .action((action, key, value, cmd) => {
+    const opts = cmd.parent!.parent!.optsWithGlobals();
+    const dataDir = resolveDataDir(opts);
+    const configPath = path.join(dataDir, 'config.json');
+
+    // Load existing config
+    let fileConfig: any = {};
+    if (fs.existsSync(configPath)) {
+      try { fileConfig = JSON.parse(fs.readFileSync(configPath, 'utf-8')); } catch {}
+    }
+
+    if (!action || action !== 'set') {
+      // Show current config
+      const globalConfig = { ...DEFAULT_CONFIG.global, ...fileConfig.global };
+      console.log('Global config for this project:\n');
+      console.log(`  enabled:        ${globalConfig.enabled}`);
+      console.log(`  auto_register:  ${globalConfig.auto_register}`);
+      console.log(`  global_dir:     ${globalConfig.global_dir}`);
+      console.log(`  sync_mode:      ${globalConfig.sync_mode}`);
+      return;
+    }
+
+    if (!key || value === undefined) {
+      console.error('Usage: pruuf global config set <key> <value>');
+      process.exit(1);
+    }
+
+    const validKeys = ['enabled', 'auto_register', 'global_dir', 'sync_mode'];
+    if (!validKeys.includes(key)) {
+      console.error(`Invalid key: ${key}. Valid keys: ${validKeys.join(', ')}`);
+      process.exit(1);
+    }
+
+    if (!fileConfig.global) fileConfig.global = {};
+
+    // Parse value
+    if (key === 'enabled' || key === 'auto_register') {
+      fileConfig.global[key] = value === 'true';
+    } else if (key === 'sync_mode') {
+      if (!['dual-write', 'manual', 'on-stop'].includes(value)) {
+        console.error('sync_mode must be: dual-write, manual, or on-stop');
+        process.exit(1);
+      }
+      fileConfig.global[key] = value;
+    } else {
+      fileConfig.global[key] = value;
+    }
+
+    fs.writeFileSync(configPath, JSON.stringify(fileConfig, null, 2));
+    console.log(`Set global.${key} = ${fileConfig.global[key]}`);
+  });
+
+// ─── Collection ──────────────────────────────────────────
+
+const collectionCmd = program
+  .command('collection')
+  .description('Collection management (curated outcome groups)');
+
+collectionCmd
+  .command('create <name>')
+  .description('Create a new collection')
+  .option('--description <text>', 'Collection description')
+  .action((name, cmdOpts) => {
+    const globalDB = new GlobalDB();
+    try {
+      const collection = globalDB.createCollection(name, cmdOpts.description);
+      console.log(`Created collection: ${collection.name} (${collection.id.slice(0, 8)})`);
+    } catch (err) {
+      console.error('Error:', err instanceof Error ? err.message : err);
+      process.exit(1);
+    }
+    globalDB.close();
+  });
+
+collectionCmd
+  .command('add <name> <outcomeId>')
+  .description('Add an outcome to a collection')
+  .option('-s, --source <path>', 'Source .pruuf/ path (default: current)')
+  .action((name, outcomeId, cmdOpts, cmd) => {
+    const opts = cmd.parent!.parent!.optsWithGlobals();
+    const sourcePath = cmdOpts.source ? path.resolve(cmdOpts.source) : path.resolve(resolveDataDir(opts));
+    const globalDB = new GlobalDB();
+    try {
+      const item = globalDB.addToCollection(name, outcomeId, sourcePath);
+      console.log(`Added ${outcomeId.slice(0, 8)} to collection "${name}"`);
+    } catch (err) {
+      console.error('Error:', err instanceof Error ? err.message : err);
+      process.exit(1);
+    }
+    globalDB.close();
+  });
+
+collectionCmd
+  .command('remove <name> <outcomeId>')
+  .description('Remove an outcome from a collection')
+  .action((name, outcomeId) => {
+    const globalDB = new GlobalDB();
+    if (globalDB.removeFromCollection(name, outcomeId)) {
+      console.log(`Removed ${outcomeId.slice(0, 8)} from collection "${name}"`);
+    } else {
+      console.log('Item not found in collection');
+    }
+    globalDB.close();
+  });
+
+collectionCmd
+  .command('list [name]')
+  .description('List collections or outcomes in a collection')
+  .action((name, _, cmd) => {
+    const opts = cmd.parent!.parent!.optsWithGlobals();
+    const globalDB = new GlobalDB();
+
+    if (!name) {
+      // List all collections
+      const collections = globalDB.listCollections();
+      if (collections.length === 0) {
+        console.log('No collections');
+      } else {
+        for (const c of collections) {
+          const items = globalDB.getCollectionItems(c.name);
+          const desc = c.description ? ` — ${c.description}` : '';
+          console.log(`  ${c.name} (${items.length} items)${desc}`);
+        }
+      }
+      globalDB.close();
+      return;
+    }
+
+    // List outcomes in a specific collection
+    const items = globalDB.getCollectionItems(name);
+    if (items.length === 0) {
+      console.log(`Collection "${name}" is empty or does not exist`);
+      globalDB.close();
+      return;
+    }
+
+    // Group by source_path
+    const bySource = new Map<string, string[]>();
+    for (const item of items) {
+      const ids = bySource.get(item.source_path) || [];
+      ids.push(item.outcome_id);
+      bySource.set(item.source_path, ids);
+    }
+
+    // Resolve outcomes from each source
+    const resolvedOutcomes: (Outcome & { _source_available: boolean })[] = [];
+    for (const [sourcePath, outcomeIds] of bySource) {
+      const dbFile = sourcePath.endsWith('pruuf.db') ? sourcePath : path.join(sourcePath, 'pruuf.db');
+      if (!fs.existsSync(dbFile)) {
+        for (const id of outcomeIds) {
+          resolvedOutcomes.push({
+            id, title: '[source unavailable]', description: '', category: 'other' as any,
+            project: null, client: null, session_id: null, trigger: 'explicit-request' as any,
+            trigger_quote: null, impact_time_saved: null, impact_money_saved: null,
+            impact_value_created: null, impact_human_equivalent: null, tags: [],
+            agent_id: null, source: sourcePath, clawck_entry_id: null, status: 'active',
+            spec_version: '0.1.0', created_at: '', updated_at: '', _source_available: false,
+          });
+        }
+        continue;
+      }
+
+      try {
+        const sourceDB = new Database(dbFile, { readonly: true });
+        for (const id of outcomeIds) {
+          const row = sourceDB.prepare('SELECT * FROM outcomes WHERE id = ?').get(id) as any;
+          if (row) {
+            resolvedOutcomes.push({
+              id: row.id, title: row.title, description: row.description, category: row.category,
+              project: row.project || null, client: row.client || null, session_id: row.session_id || null,
+              trigger: row.trigger_, trigger_quote: row.trigger_quote || null,
+              impact_time_saved: row.impact_time_saved || null, impact_money_saved: row.impact_money_saved ?? null,
+              impact_value_created: row.impact_value_created ?? null,
+              impact_human_equivalent: row.impact_human_equivalent || null,
+              tags: JSON.parse(row.tags || '[]'), agent_id: row.agent_id || null,
+              source: sourcePath, clawck_entry_id: row.clawck_entry_id || null,
+              status: row.status || 'active', spec_version: row.spec_version || '0.1.0',
+              created_at: row.created_at, updated_at: row.updated_at, _source_available: true,
+            });
+          } else {
+            resolvedOutcomes.push({
+              id, title: '[not found in source]', description: '', category: 'other' as any,
+              project: null, client: null, session_id: null, trigger: 'explicit-request' as any,
+              trigger_quote: null, impact_time_saved: null, impact_money_saved: null,
+              impact_value_created: null, impact_human_equivalent: null, tags: [],
+              agent_id: null, source: sourcePath, clawck_entry_id: null, status: 'active',
+              spec_version: '0.1.0', created_at: '', updated_at: '', _source_available: true,
+            });
+          }
+        }
+        sourceDB.close();
+      } catch {
+        for (const id of outcomeIds) {
+          resolvedOutcomes.push({
+            id, title: '[source error]', description: '', category: 'other' as any,
+            project: null, client: null, session_id: null, trigger: 'explicit-request' as any,
+            trigger_quote: null, impact_time_saved: null, impact_money_saved: null,
+            impact_value_created: null, impact_human_equivalent: null, tags: [],
+            agent_id: null, source: sourcePath, clawck_entry_id: null, status: 'active',
+            spec_version: '0.1.0', created_at: '', updated_at: '', _source_available: false,
+          });
+        }
+      }
+    }
+
+    if (opts.json) {
+      console.log(JSON.stringify(resolvedOutcomes, null, 2));
+    } else {
+      for (const o of resolvedOutcomes) {
+        const date = o.created_at ? o.created_at.split('T')[0] : '—';
+        console.log(`[${o.id.slice(0, 8)}] ${date} | ${o.category.padEnd(15)} | ${o.title}`);
+      }
+      console.log(`\n${resolvedOutcomes.length} outcomes in collection "${name}"`);
+    }
+    globalDB.close();
+  });
+
+collectionCmd
+  .command('delete <name>')
+  .description('Delete a collection')
+  .action((name) => {
+    const globalDB = new GlobalDB();
+    if (globalDB.deleteCollection(name)) {
+      console.log(`Deleted collection: ${name}`);
+    } else {
+      console.log(`Collection not found: ${name}`);
+    }
+    globalDB.close();
+  });
+
+collectionCmd
+  .command('report <name>')
+  .description('Generate report from a collection')
+  .option('-f, --format <format>', 'Report format (html, markdown)', 'markdown')
+  .option('-o, --output <file>', 'Output file path')
+  .action(async (name, cmdOpts) => {
+    const globalDB = new GlobalDB();
+    const items = globalDB.getCollectionItems(name);
+
+    if (items.length === 0) {
+      console.log(`Collection "${name}" is empty or does not exist`);
+      globalDB.close();
+      return;
+    }
+
+    // Resolve outcomes from sources (try global DB first, then individual sources)
+    const outcomes: OutcomeWithEvidence[] = [];
+    for (const item of items) {
+      // Try global DB first
+      const globalOutcome = globalDB.db.getOutcomeById(item.outcome_id);
+      if (globalOutcome) {
+        const evidence = globalDB.db.getEvidenceByOutcome(globalOutcome.id);
+        outcomes.push({ ...globalOutcome, evidence });
+        continue;
+      }
+
+      // Fall back to source DB
+      const dbFile = item.source_path.endsWith('pruuf.db') ? item.source_path : path.join(item.source_path, 'pruuf.db');
+      if (!fs.existsSync(dbFile)) continue;
+
+      try {
+        const sourceDB = new Database(dbFile, { readonly: true });
+        const row = sourceDB.prepare('SELECT * FROM outcomes WHERE id = ?').get(item.outcome_id) as any;
+        if (row) {
+          outcomes.push({
+            id: row.id, title: row.title, description: row.description, category: row.category,
+            project: row.project || null, client: row.client || null, session_id: row.session_id || null,
+            trigger: row.trigger_, trigger_quote: row.trigger_quote || null,
+            impact_time_saved: row.impact_time_saved || null, impact_money_saved: row.impact_money_saved ?? null,
+            impact_value_created: row.impact_value_created ?? null,
+            impact_human_equivalent: row.impact_human_equivalent || null,
+            tags: JSON.parse(row.tags || '[]'), agent_id: row.agent_id || null,
+            source: item.source_path, clawck_entry_id: row.clawck_entry_id || null,
+            status: row.status || 'active', spec_version: row.spec_version || '0.1.0',
+            created_at: row.created_at, updated_at: row.updated_at,
+            evidence: [],
+          });
+        }
+        sourceDB.close();
+      } catch { /* skip unavailable sources */ }
+    }
+
+    const stats = {
+      totalOutcomes: outcomes.length,
+      byCategory: {} as Record<string, number>,
+      byProject: {} as Record<string, number>,
+    };
+    for (const o of outcomes) {
+      stats.byCategory[o.category] = (stats.byCategory[o.category] || 0) + 1;
+      if (o.project) stats.byProject[o.project] = (stats.byProject[o.project] || 0) + 1;
+    }
+
+    let content: string;
+    if (cmdOpts.format === 'html') {
+      content = generateHTMLReport(stats, outcomes);
+    } else {
+      content = generateMarkdownReport(stats, outcomes);
+    }
+
+    if (cmdOpts.output) {
+      await writeFile(cmdOpts.output, content);
+      console.log(`Generated: ${cmdOpts.output}`);
+    } else {
+      console.log(content);
+    }
+    globalDB.close();
   });
 
 program.parse();

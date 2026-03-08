@@ -3,6 +3,7 @@
  */
 
 import { v4 as uuid } from 'uuid';
+import path from 'path';
 import {
   Outcome, EvidenceRow, AgentRow, OutcomeWithEvidence, PortfolioSummary,
   PruufConfig, DEFAULT_CONFIG, SPEC_VERSION, LogOutcomeRequest, PortfolioQuery,
@@ -10,11 +11,13 @@ import {
 } from './types.js';
 import { PruufDB } from './database.js';
 import { WebhookManager } from './webhooks.js';
+import { GlobalDB } from './global-db.js';
 
 export class Pruuf {
   private _db: PruufDB;
   private config: PruufConfig;
   private webhookManager: WebhookManager;
+  private _globalDB: GlobalDB | null = null;
 
   constructor(config: Partial<PruufConfig> = {}) {
     this.config = { ...DEFAULT_CONFIG, ...config };
@@ -23,6 +26,32 @@ export class Pruuf {
   }
 
   get database(): PruufDB { return this._db; }
+
+  private getGlobalDB(): GlobalDB | null {
+    if (!this.config.global?.enabled || this.config.global?.sync_mode !== 'dual-write') return null;
+    if (!this._globalDB) {
+      this._globalDB = new GlobalDB(this.config.global.global_dir);
+      if (this.config.global.auto_register) {
+        const projectPath = path.resolve(this.config.data_dir);
+        const projectName = path.basename(path.dirname(projectPath));
+        this._globalDB.addProject(projectPath, projectName);
+      }
+    }
+    return this._globalDB;
+  }
+
+  private dualWrite(outcome: Outcome, evidenceRows: EvidenceRow[]): void {
+    try {
+      const globalDB = this.getGlobalDB();
+      if (globalDB) {
+        const outcomeWithSource = { ...outcome, source: path.resolve(this.config.data_dir) };
+        globalDB.db.bulkUpsertOutcomes([outcomeWithSource]);
+        if (evidenceRows.length > 0) globalDB.db.bulkUpsertEvidence(evidenceRows);
+      }
+    } catch {
+      // Don't let global write failures break local operations
+    }
+  }
 
   // ─── Log Outcome ────────────────────────────────────────
 
@@ -76,6 +105,7 @@ export class Pruuf {
       }
 
       this.webhookManager.fire('outcome_logged', { outcome });
+      this.dualWrite(outcome, evidenceRows);
 
       return { success: true, data: { ...outcome, evidence: evidenceRows } };
     } catch (error) {
@@ -322,6 +352,10 @@ export class Pruuf {
   get webhooks(): WebhookManager { return this.webhookManager; }
 
   close(): void {
+    if (this._globalDB) {
+      this._globalDB.close();
+      this._globalDB = null;
+    }
     this._db.close();
   }
 }
