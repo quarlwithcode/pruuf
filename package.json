@@ -50,7 +50,9 @@
   "files": [
     "dist",
     "README.md",
-    "SKILL.md"
+    "SKILL.md",
+    "AGENTS.md",
+    "CHANGELOG.md"
   ],
   "repository": {
     "type": "git",

@@ -197,11 +197,11 @@ const report = await generate_report({ format: "markdown" });
 
 ## Data Storage
 
-Portfolio stored as JSON in `$PRUUF_DATA_DIR/$PRUUF_AGENT_ID.json`
+Portfolio stored in SQLite (better-sqlite3, WAL mode) at `$PRUUF_DATA_DIR/pruuf.db`
 
 ```
-data/
-└── my-agent.json  # Full portfolio with all outcomes
+.pruuf/
+└── pruuf.db  # SQLite database with all outcomes, evidence, and impact data
 ```
 
 ## Tips
