@@ -235,7 +235,7 @@ export const DEFAULT_CONFIG: PruufConfig = {
 };
 
 export const SPEC_VERSION = '0.1.0';
-export const APP_VERSION = '0.2.1';
+export const APP_VERSION = '0.2.2';
 
 // ─── Legacy Compat Types (for MCP/API responses) ──────────
 
