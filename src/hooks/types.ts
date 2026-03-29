@@ -4,7 +4,7 @@
 
 export type HookEvent = 'prompt' | 'post-tool' | 'stop';
 
-export type Platform = 'claude' | 'codex' | 'gemini' | 'cursor' | 'cline' | 'windsurf' | 'openrouter' | 'unknown';
+export type Platform = 'claude' | 'codex' | 'gemini' | 'cursor' | 'cline' | 'windsurf' | 'openclaw' | 'openrouter' | 'unknown';
 
 export interface HookContext {
   session_id: string;

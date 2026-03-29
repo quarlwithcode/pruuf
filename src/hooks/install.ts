@@ -26,6 +26,8 @@ export function getInstallConfig(platform: Platform): InstallConfig | null {
       return getClineConfig();
     case 'windsurf':
       return getWindsurfConfig();
+    case 'openclaw':
+      return getOpenClawConfig();
     default:
       return null;
   }
@@ -39,6 +41,7 @@ export function getSupportedPlatforms(): { name: Platform; displayName: string }
     { name: 'cursor', displayName: 'Cursor' },
     { name: 'cline', displayName: 'Cline' },
     { name: 'windsurf', displayName: 'Windsurf' },
+    { name: 'openclaw', displayName: 'OpenClaw' },
   ];
 }
 
@@ -153,5 +156,46 @@ function getWindsurfConfig(): InstallConfig {
       },
     },
     instructions: `Add the following to your .windsurf/hooks.json:`,
+  };
+}
+
+function getOpenClawConfig(): InstallConfig {
+  return {
+    platform: 'openclaw',
+    displayName: 'OpenClaw',
+    configPath: '~/.openclaw/config.yaml',
+    snippet:
+`# Add to ~/.openclaw/config.yaml under hooks:
+hooks:
+  pruuf:
+    on:
+      - "message:received"
+      - "message:sent"
+    handler: |
+      #!/bin/bash
+      # Log agent outcomes to pruuf on message completion
+      PRUUF_DIR="\${PRUUF_DIR:-$HOME/.openclaw/workspace/.pruuf}" \\
+        pruuf hook stop
+    timeout: 5000
+
+# Or use as a post-response hook in AGENTS.md:
+# After completing a task, run: pruuf quick "<what was accomplished>" --project <project>
+
+# For MCP integration, add to config.yaml:
+mcp:
+  servers:
+    pruuf:
+      command: pruuf
+      args:
+        - mcp
+      env:
+        PRUUF_DIR: ~/.openclaw/workspace/.pruuf`,
+    instructions: `OpenClaw supports pruuf in two ways:
+
+  1. MCP Server — Add pruuf as an MCP server in config.yaml
+  2. Hook — Auto-log outcomes on message completion
+  3. CLI — Call pruuf directly from agent instructions (AGENTS.md)
+
+Add the following to your ~/.openclaw/config.yaml:`,
   };
 }

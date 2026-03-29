@@ -402,7 +402,7 @@ program
 program
   .command('link <outcomeId> <clawckEntryId>')
   .description('Link an outcome to a clawck time entry')
-  .action((outcomeId, clawckEntryId, cmd) => {
+  .action((outcomeId, clawckEntryId, _cmdOpts, cmd) => {
     const opts = cmd.optsWithGlobals();
     const pruuf = createPruuf(opts);
     const result = pruuf.linkClawckEntry(outcomeId, clawckEntryId);
